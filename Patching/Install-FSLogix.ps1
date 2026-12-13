@@ -81,7 +81,8 @@ if ($pendingReboot) {
 # ===== DOWNLOAD =====
 $downloadUrl = 'https://aka.ms/fslogix_download'
 # Downloaded and extracted into a new folder with a random name, which no user signed in to this computer can
-# create first, and removed when the install is done.
+# create first, and removed when the install is done. Only SYSTEM and Administrators get rights to it, set as soon
+# as it is made, so no user can add a file or folder to it while the installer runs from it.
 $workPath = Join-Path $env:TEMP ('FleetCTRL-FSLogix-' + [guid]::NewGuid().ToString('N'))
 $zipPath = Join-Path $workPath 'FSLogix.zip'
 $extractPath = Join-Path $workPath 'FSLogix'
@@ -90,6 +91,8 @@ try {
     try {
         Add-Step 'Download' 'Running' "Downloading from $downloadUrl"
         New-Item -ItemType Directory -Path $workPath | Out-Null
+        & icacls.exe "$workPath" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "the rights of $workPath could not be set (icacls exit code $LASTEXITCODE)" }
 
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $ProgressPreference = 'SilentlyContinue'

@@ -79,7 +79,9 @@ if ($present.Count -gt 0) {
 
 # 2. Download and check the installers before anything is installed. They go into a new folder with a random name,
 # which no user signed in to this computer can make first; a folder already there stops the run with nothing changed.
-# The folder this run made is removed when the script ends.
+# Only SYSTEM and Administrators get rights to it, set as soon as it is made, so no user can add a file or folder to
+# it once Windows Installer writes its name to the Application log. The folder this run made is removed when the
+# script ends.
 $dir = Join-Path $env:TEMP ('FleetCTRL-AVDAgent-' + [guid]::NewGuid().ToString('N'))
 $agentMsi = Join-Path $dir 'Microsoft.RDInfra.RDAgent.Installer.msi'
 $bootLoaderMsi = Join-Path $dir 'Microsoft.RDInfra.RDAgentBootLoader.Installer.msi'
@@ -88,6 +90,8 @@ try {
     try {
         New-Item -ItemType Directory -Path $dir | Out-Null
         $made = $true
+        & icacls.exe "$dir" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
+        if ($LASTEXITCODE -ne 0) { throw "the rights of $dir could not be set (icacls exit code $LASTEXITCODE)" }
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $agentUrl -OutFile $agentMsi -UseBasicParsing
         Invoke-WebRequest -Uri $bootLoaderUrl -OutFile $bootLoaderMsi -UseBasicParsing
