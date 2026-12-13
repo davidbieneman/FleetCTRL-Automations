@@ -284,7 +284,7 @@
     {
       "name": "Install AVD Agent (Fresh)",
       "file": "Agent-Repair/Install-AVD-Agent-Fresh.ps1",
-      "description": "Installs AVD agent from scratch on a VM with no agent. Requires reboot. Use diagnose_agent first to confirm agent is truly missing.",
+      "description": "Installs the agent and boot loader on a VM that has neither, by Microsoft's steps: downloads the installers from Microsoft's links and checks they are signed by Microsoft before changing anything, installs the agent with the pool's registration token, which FleetCTRL supplies, then the boot loader, and restarts the VM. Success is IsRegistered 1 with the token blank, read before the restart; AVD's status confirms the host after it. A VM that already has an agent or boot loader is left as it is: run Diagnose AVD Agent to see what is installed, and Reinstall AVD Agent (Full) to replace it. Run it on a host pool, not on a Cloud PC or a Working Copy.",
       "category": "Agent Repair",
       "run_on": "on_demand",
       "execution_mode": "serial",
