@@ -1,5 +1,5 @@
 # Move Host to Different Pool
-# Moves a session host between pools without reimaging, given the target pool's registration token, which the admin supplies in TargetRegistrationToken. FleetCTRL never fills TargetRegistrationToken: it supplies only the host's own pool's token, and only to a parameter named RegistrationToken. With no token the script changes nothing.
+# Moves a session host to another host pool without reimaging. FleetCTRL cannot run this move: it has no way to give the script the target pool's registration key. Run it on the VM from the Azure portal's Run command (RunPowerShellScript), with the target host pool's registration key typed as TargetRegistrationToken's default in param(). Without the key the script changes nothing.
 #Category: Agent Repair
 #Run On: on_demand
 #Timeout: 60
@@ -8,18 +8,21 @@
 #Requires -RunAsAdministrator
 param([string]$TargetRegistrationToken)
 # Move Host to Different Pool: re-registers this session host with another host pool, without reimaging.
-# The admin supplies TargetRegistrationToken: the TARGET pool's registration token, from the target host pool's
-# Registration key in the Azure portal. FleetCTRL never fills it. FleetCTRL supplies a registration token only to a
-# parameter named exactly RegistrationToken, and that token is the host's own pool's, with which this script would
-# re-register the host with the pool it is already in. The parameter is not Mandatory, so a run without it ends at
-# once instead of waiting for input that a Run Command never gives; with no token nothing is changed. The token is
-# never printed.
+# It needs the TARGET pool's registration key in TargetRegistrationToken (Azure portal: the target host pool,
+# Registration key). FleetCTRL cannot supply it: the script declares no parameters tag, so Run Automation asks for no
+# value; FleetCTRL removes a script's param() block before it runs it, so a default typed there is dropped too; and
+# FleetCTRL gives a script no token but the host's own pool's, and that only to a parameter named RegistrationToken,
+# with which this script would re-register the host with the pool it is already in. So run it on the VM from the
+# Azure portal's Run command (RunPowerShellScript), with the key typed as the parameter's default:
+#     param([string]$TargetRegistrationToken = '<target pool registration key>')
+# The parameter is not Mandatory, so a run without the key ends at once instead of waiting for input that a Run
+# Command never gives; with no key nothing is changed. The key is never printed.
 $ErrorActionPreference = 'Stop'
 
 if ([string]::IsNullOrEmpty($TargetRegistrationToken)) {
     @{
         success = $false
-        note    = 'No target pool registration token was given, so nothing was changed. Supply the target host pool''s registration token in TargetRegistrationToken; FleetCTRL does not supply it.'
+        note    = 'No target pool registration key was given, so nothing was changed. FleetCTRL cannot run this move. Run this script on the VM from the Azure portal''s Run command, with the target host pool''s registration key typed as TargetRegistrationToken''s default in param().'
     } | ConvertTo-Json
     exit 1
 }

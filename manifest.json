@@ -356,7 +356,7 @@
     {
       "name": "Move Host to Different Pool",
       "file": "Agent-Repair/Move-Host-to-Different-Pool.ps1",
-      "description": "Moves a session host between pools without reimaging, given the target pool's registration token, which the admin supplies in TargetRegistrationToken. FleetCTRL never fills TargetRegistrationToken: it supplies only the host's own pool's token, and only to a parameter named RegistrationToken. With no token the script changes nothing.",
+      "description": "Moves a session host to another host pool without reimaging. FleetCTRL cannot run this move: it has no way to give the script the target pool's registration key. Run it on the VM from the Azure portal's Run command (RunPowerShellScript), with the target host pool's registration key typed as TargetRegistrationToken's default in param(). Without the key the script changes nothing.",
       "category": "Agent Repair",
       "run_on": "on_demand",
       "execution_mode": "serial",
