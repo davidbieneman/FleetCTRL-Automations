@@ -1,5 +1,5 @@
 # Re-register AVD Agent (Token)
-# Resets IsRegistered to 0, injects new pool token, deletes BootLoader key, restarts. Fixes transitioning/wrong pool/expired token. FleetCTRL passes token as first script argument.
+# Resets IsRegistered to 0, writes the pool's registration token, deletes the BootLoader key and restarts the boot loader. Fixes a host stuck transitioning, or one whose token expired, by re-registering it with its own pool: FleetCTRL supplies that pool's registration token in RegistrationToken. It does not move a host to another pool; use Move Host to Different Pool for that.
 #Category: Agent Repair
 #Run On: on_demand
 #Timeout: 60
