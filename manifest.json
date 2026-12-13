@@ -275,11 +275,11 @@
     {
       "name": "Reinstall AVD Agent (Full)",
       "file": "Agent-Repair/Reinstall-AVD-Agent-Full.ps1",
-      "description": "Complete uninstall and reinstall of AVD agent + bootloader. Requires reboot. Use when agent is corrupted or wrong version. FleetCTRL passes RegistrationToken as argument.",
+      "description": "Microsoft's reinstall of the agent and boot loader: downloads the installers from Microsoft's links and checks they are signed by Microsoft before changing anything, uninstalls every installed agent and boot loader version, installs the latest with the pool's registration token, which FleetCTRL supplies, and restarts the VM. Success is IsRegistered 1 with the token blank, read before the restart; AVD's status confirms the host after it. The SxS network stack and the Geneva agent are left for the agent to update. Use when the agent is damaged or several versions are installed; run it on a host pool, not on a Cloud PC or a Working Copy.",
       "category": "Agent Repair",
       "run_on": "on_demand",
       "execution_mode": "serial",
-      "timeout_seconds": 300
+      "timeout_seconds": 900
     },
     {
       "name": "Install AVD Agent (Fresh)",
