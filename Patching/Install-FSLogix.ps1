@@ -80,110 +80,115 @@ if ($pendingReboot) {
 
 # ===== DOWNLOAD =====
 $downloadUrl = 'https://aka.ms/fslogix_download'
-$zipPath = Join-Path $env:TEMP 'FSLogix.zip'
-$extractPath = Join-Path $env:TEMP 'FSLogix'
+# Downloaded and extracted into a new folder with a random name, which no user signed in to this computer can
+# create first, and removed when the install is done.
+$workPath = Join-Path $env:TEMP ('FleetCTRL-FSLogix-' + [guid]::NewGuid().ToString('N'))
+$zipPath = Join-Path $workPath 'FSLogix.zip'
+$extractPath = Join-Path $workPath 'FSLogix'
 
 try {
-    Add-Step 'Download' 'Running' "Downloading from $downloadUrl"
-    # Clean up previous downloads
-    if (Test-Path $zipPath) { Remove-Item $zipPath -Force }
-    if (Test-Path $extractPath) { Remove-Item $extractPath -Recurse -Force }
+    try {
+        Add-Step 'Download' 'Running' "Downloading from $downloadUrl"
+        New-Item -ItemType Directory -Path $workPath | Out-Null
 
-    [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-    $ProgressPreference = 'SilentlyContinue'
-    Invoke-WebRequest -Uri $downloadUrl -OutFile $zipPath -UseBasicParsing
-    Add-Step 'Download' 'Pass' "Downloaded $(([math]::Round((Get-Item $zipPath).Length / 1MB, 1))) MB"
-} catch {
-    Add-Step 'Download' 'Fail' $_.Exception.Message
-    $result | ConvertTo-Json -Depth 3
-    exit 1
-}
-
-# ===== EXTRACT =====
-try {
-    Add-Step 'Extract' 'Running' 'Extracting ZIP archive'
-    Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
-    $installer = Get-ChildItem -Path $extractPath -Filter 'FSLogixAppsSetup.exe' -Recurse |
-        Where-Object { $_.DirectoryName -match 'x64' } | Select-Object -First 1
-    if (-not $installer) {
-        # Fallback: any FSLogixAppsSetup.exe
-        $installer = Get-ChildItem -Path $extractPath -Filter 'FSLogixAppsSetup.exe' -Recurse | Select-Object -First 1
-    }
-    if (-not $installer) {
-        Add-Step 'Extract' 'Fail' 'FSLogixAppsSetup.exe not found in archive'
+        [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+        $ProgressPreference = 'SilentlyContinue'
+        Invoke-WebRequest -Uri $downloadUrl -OutFile $zipPath -UseBasicParsing
+        Add-Step 'Download' 'Pass' "Downloaded $(([math]::Round((Get-Item $zipPath).Length / 1MB, 1))) MB"
+    } catch {
+        Add-Step 'Download' 'Fail' $_.Exception.Message
         $result | ConvertTo-Json -Depth 3
         exit 1
     }
-    Add-Step 'Extract' 'Pass' "Found $($installer.FullName)"
-} catch {
-    Add-Step 'Extract' 'Fail' $_.Exception.Message
-    $result | ConvertTo-Json -Depth 3
-    exit 1
-}
 
-# ===== VERSION CHECK (skip if already up-to-date) =====
-if ($existingVersion -and -not $ForceReinstall) {
-    # Get downloaded version from the EXE file info
-    $downloadedVersion = (Get-Item $installer.FullName).VersionInfo.FileVersion
-    if ($downloadedVersion -and $existingVersion) {
-        try {
-            $existing = [System.Version]($existingVersion -replace '[^0-9.]', '')
-            $downloaded = [System.Version]($downloadedVersion -replace '[^0-9.]', '')
-            if ($existing -ge $downloaded) {
-                Add-Step 'Version Check' 'Pass' "Already up to date ($existingVersion >= $downloadedVersion)"
-                $result.Action = 'already_current'
-                $result.InstalledVersion = $existingVersion
-                # Still apply config if requested
-                if (-not $SkipConfig) {
-                    # Jump to config section
+    # ===== EXTRACT =====
+    try {
+        Add-Step 'Extract' 'Running' 'Extracting ZIP archive'
+        Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
+        $installer = Get-ChildItem -Path $extractPath -Filter 'FSLogixAppsSetup.exe' -Recurse |
+            Where-Object { $_.DirectoryName -match 'x64' } | Select-Object -First 1
+        if (-not $installer) {
+            # Fallback: any FSLogixAppsSetup.exe
+            $installer = Get-ChildItem -Path $extractPath -Filter 'FSLogixAppsSetup.exe' -Recurse | Select-Object -First 1
+        }
+        if (-not $installer) {
+            Add-Step 'Extract' 'Fail' 'FSLogixAppsSetup.exe not found in archive'
+            $result | ConvertTo-Json -Depth 3
+            exit 1
+        }
+        Add-Step 'Extract' 'Pass' "Found $($installer.FullName)"
+    } catch {
+        Add-Step 'Extract' 'Fail' $_.Exception.Message
+        $result | ConvertTo-Json -Depth 3
+        exit 1
+    }
+
+    # ===== VERSION CHECK (skip if already up-to-date) =====
+    if ($existingVersion -and -not $ForceReinstall) {
+        # Get downloaded version from the EXE file info
+        $downloadedVersion = (Get-Item $installer.FullName).VersionInfo.FileVersion
+        if ($downloadedVersion -and $existingVersion) {
+            try {
+                $existing = [System.Version]($existingVersion -replace '[^0-9.]', '')
+                $downloaded = [System.Version]($downloadedVersion -replace '[^0-9.]', '')
+                if ($existing -ge $downloaded) {
+                    Add-Step 'Version Check' 'Pass' "Already up to date ($existingVersion >= $downloadedVersion)"
+                    $result.Action = 'already_current'
+                    $result.InstalledVersion = $existingVersion
+                    # Still apply config if requested
+                    if (-not $SkipConfig) {
+                        # Jump to config section
+                    } else {
+                        $result | ConvertTo-Json -Depth 3
+                        exit 0
+                    }
                 } else {
-                    $result | ConvertTo-Json -Depth 3
-                    exit 0
+                    Add-Step 'Version Check' 'Info' "Upgrade available: $existingVersion -> $downloadedVersion"
+                    $result.Action = 'upgrade'
                 }
-            } else {
-                Add-Step 'Version Check' 'Info' "Upgrade available: $existingVersion -> $downloadedVersion"
-                $result.Action = 'upgrade'
+            } catch {
+                Add-Step 'Version Check' 'Warning' "Could not compare versions: $($_.Exception.Message)"
+            }
+        }
+    }
+
+    # ===== INSTALL =====
+    if ($result.Action -ne 'already_current') {
+        try {
+            # Stop services before upgrade
+            if ($existingVersion) {
+                Stop-Service -Name 'frxccds' -Force -ErrorAction SilentlyContinue
+                Stop-Service -Name 'frxsvc' -Force -ErrorAction SilentlyContinue
+                Start-Sleep -Seconds 2
+            }
+
+            $installLog = Join-Path $logDir "FSLogixAppsSetup_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"
+            Add-Step 'Install' 'Running' "Installing with /install /quiet /norestart"
+
+            $proc = Start-Process -FilePath $installer.FullName -ArgumentList "/install /quiet /norestart /log `"$installLog`"" -Wait -PassThru -NoNewWindow
+            $exitCode = $proc.ExitCode
+
+            switch ($exitCode) {
+                0       { Add-Step 'Install' 'Pass' 'Installed successfully (no reboot needed)' }
+                3010    { Add-Step 'Install' 'Pass' 'Installed successfully (reboot required)'; $result.RebootRequired = $true }
+                1641    { Add-Step 'Install' 'Pass' 'Installed successfully (auto-reboot scheduled)'; $result.RebootRequired = $true }
+                default { Add-Step 'Install' 'Fail' "Installer exited with code $exitCode — check $installLog"; $result | ConvertTo-Json -Depth 3; exit 1 }
+            }
+
+            # Read installed version
+            Start-Sleep -Seconds 2
+            $result.InstalledVersion = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\FSLogix\Apps' -Name 'InstallVersion' -ErrorAction SilentlyContinue).InstallVersion
+            if ($result.InstalledVersion) {
+                Add-Step 'Version' 'Pass' "Installed version: $($result.InstalledVersion)"
             }
         } catch {
-            Add-Step 'Version Check' 'Warning' "Could not compare versions: $($_.Exception.Message)"
+            Add-Step 'Install' 'Fail' $_.Exception.Message
+            $result | ConvertTo-Json -Depth 3
+            exit 1
         }
     }
-}
-
-# ===== INSTALL =====
-if ($result.Action -ne 'already_current') {
-    try {
-        # Stop services before upgrade
-        if ($existingVersion) {
-            Stop-Service -Name 'frxccds' -Force -ErrorAction SilentlyContinue
-            Stop-Service -Name 'frxsvc' -Force -ErrorAction SilentlyContinue
-            Start-Sleep -Seconds 2
-        }
-
-        $installLog = Join-Path $logDir "FSLogixAppsSetup_$(Get-Date -Format 'yyyyMMdd_HHmmss').log"
-        Add-Step 'Install' 'Running' "Installing with /install /quiet /norestart"
-
-        $proc = Start-Process -FilePath $installer.FullName -ArgumentList "/install /quiet /norestart /log `"$installLog`"" -Wait -PassThru -NoNewWindow
-        $exitCode = $proc.ExitCode
-
-        switch ($exitCode) {
-            0       { Add-Step 'Install' 'Pass' 'Installed successfully (no reboot needed)' }
-            3010    { Add-Step 'Install' 'Pass' 'Installed successfully (reboot required)'; $result.RebootRequired = $true }
-            1641    { Add-Step 'Install' 'Pass' 'Installed successfully (auto-reboot scheduled)'; $result.RebootRequired = $true }
-            default { Add-Step 'Install' 'Fail' "Installer exited with code $exitCode — check $installLog"; $result | ConvertTo-Json -Depth 3; exit 1 }
-        }
-
-        # Read installed version
-        Start-Sleep -Seconds 2
-        $result.InstalledVersion = (Get-ItemProperty -Path 'HKLM:\SOFTWARE\FSLogix\Apps' -Name 'InstallVersion' -ErrorAction SilentlyContinue).InstallVersion
-        if ($result.InstalledVersion) {
-            Add-Step 'Version' 'Pass' "Installed version: $($result.InstalledVersion)"
-        }
-    } catch {
-        Add-Step 'Install' 'Fail' $_.Exception.Message
-        $result | ConvertTo-Json -Depth 3
-        exit 1
-    }
+} finally {
+    Remove-Item -LiteralPath $workPath -Recurse -Force -ErrorAction SilentlyContinue
 }
 
 # ===== CONFIGURE REGISTRY =====
@@ -271,10 +276,6 @@ try {
 } catch {
     Add-Step 'Defender Exclusions' 'Warning' "Could not configure: $($_.Exception.Message)"
 }
-
-# ===== CLEANUP =====
-Remove-Item $zipPath -Force -ErrorAction SilentlyContinue
-Remove-Item $extractPath -Recurse -Force -ErrorAction SilentlyContinue
 
 if ($result.RebootRequired) {
     Add-Step 'Summary' 'Warning' 'Installation complete — REBOOT REQUIRED for FSLogix services and drivers to start'
