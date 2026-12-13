@@ -365,11 +365,11 @@
     {
       "name": "Wipe Agent State and Re-register",
       "file": "Agent-Repair/Wipe-Agent-State-and-Re-register.ps1",
-      "description": "Nuclear option: deletes BOTH registry hives entirely, recreates with clean state. Use when re-register fails due to corrupted hive.",
+      "description": "Deletes both agent registry keys (RDInfraAgent and RDAgentBootLoader), writes the pool's registration token, which FleetCTRL supplies, and restarts the agent. Use when Re-register AVD Agent (Token) fails because a key is damaged. Success is IsRegistered 1 with the token blank, read for up to three minutes. With no token it changes nothing.",
       "category": "Agent Repair",
       "run_on": "on_demand",
       "execution_mode": "serial",
-      "timeout_seconds": 60
+      "timeout_seconds": 300
     },
     {
       "name": "Logoff Disconnected Sessions",
