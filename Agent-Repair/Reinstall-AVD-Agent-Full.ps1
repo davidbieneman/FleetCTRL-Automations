@@ -67,92 +67,100 @@ if ([string]::IsNullOrEmpty($RegistrationToken)) {
     Out-Result 1
 }
 
-# 1. Download and check the installers before anything is removed.
-$dir = Join-Path $env:TEMP 'FleetCTRL-AVDAgent'
+# 1. Download and check the installers before anything is removed. They go into a new folder with a random name,
+# which no user signed in to this computer can make first; a folder already there stops the run with nothing changed.
+# The folder this run made is removed when the script ends.
+$dir = Join-Path $env:TEMP ('FleetCTRL-AVDAgent-' + [guid]::NewGuid().ToString('N'))
 $agentMsi = Join-Path $dir 'Microsoft.RDInfra.RDAgent.Installer.msi'
 $bootLoaderMsi = Join-Path $dir 'Microsoft.RDInfra.RDAgentBootLoader.Installer.msi'
+$made = $false
 try {
-    New-Item -ItemType Directory -Path $dir -Force | Out-Null
-    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -Uri $agentUrl -OutFile $agentMsi -UseBasicParsing
-    Invoke-WebRequest -Uri $bootLoaderUrl -OutFile $bootLoaderMsi -UseBasicParsing
-} catch {
-    $result.note = 'The installers could not be downloaded from Microsoft, so nothing was changed. The host must reach go.microsoft.com and the address it sends to. ' + $_.Exception.Message
-    Out-Result 1
-}
-foreach ($msi in @($agentMsi, $bootLoaderMsi)) {
-    $sig = Get-AuthenticodeSignature -FilePath $msi
-    if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
-        $result.note = 'A downloaded installer is not signed by Microsoft, so nothing was changed.'
+    try {
+        New-Item -ItemType Directory -Path $dir | Out-Null
+        $made = $true
+        [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+        Invoke-WebRequest -Uri $agentUrl -OutFile $agentMsi -UseBasicParsing
+        Invoke-WebRequest -Uri $bootLoaderUrl -OutFile $bootLoaderMsi -UseBasicParsing
+    } catch {
+        $result.note = 'The installers could not be downloaded from Microsoft, so nothing was changed. The host must reach go.microsoft.com and the address it sends to. ' + $_.Exception.Message
         Out-Result 1
     }
-}
-
-# 2. Stop the boot loader, which runs the agent, and uninstall every agent and boot loader version, one by one.
-# Azure's VM Agent service, RdAgent, is not the AVD agent and is left running.
-Stop-Service -Name 'RDAgentBootLoader' -Force -ErrorAction SilentlyContinue
-foreach ($p in @(Get-AgentProduct)) {
-    $code = Invoke-Msi ('/x ' + $p.PSChildName + ' /quiet /norestart')
-    $entry = $p.DisplayName + ' ' + $p.DisplayVersion
-    if ($msiDone -contains $code) {
-        $result.removed += $entry
-    } else {
-        $result.failed += ($entry + ' (uninstall exit code ' + $code + ')')
+    foreach ($msi in @($agentMsi, $bootLoaderMsi)) {
+        $sig = Get-AuthenticodeSignature -FilePath $msi
+        if ($sig.Status -ne 'Valid' -or $sig.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            $result.note = 'A downloaded installer is not signed by Microsoft, so nothing was changed.'
+            Out-Result 1
+        }
     }
-}
-$left = @(Get-AgentProduct)
-if ($left.Count -gt 0) {
-    foreach ($p in $left) { $result.failed += ($p.DisplayName + ' ' + $p.DisplayVersion + ' is still installed') }
-    Start-Service -Name 'RDAgentBootLoader' -ErrorAction SilentlyContinue
-    $result.note = 'Not every agent or boot loader version could be uninstalled, so the agent was not reinstalled. Restart the VM and run this script again, or rebuild the host.'
-    Out-Result 1
-}
-Remove-Item -Path $agentKey -Recurse -Force -ErrorAction SilentlyContinue
-Remove-Item -Path 'HKLM:\SOFTWARE\Microsoft\RDAgentBootLoader' -Recurse -Force -ErrorAction SilentlyContinue
 
-# 3. Install the agent, with no token on msiexec's command line, write the pool's token to the agent's registry key
-# with IsRegistered 0, as FleetCTRL's Re-register does, and then install the boot loader, which starts the agent.
-$code = Invoke-Msi ('/i "' + $agentMsi + '" /quiet /norestart')
-if ($msiDone -notcontains $code) {
-    $result.failed += ($agentName + ' (install exit code ' + $code + ')')
-    $result.note = 'The agent could not be installed, so the VM was not restarted. Rebuild the host, or check the Application event log for MsiInstaller events.'
-    Out-Result 1
-}
-try {
-    if (-not (Test-Path -Path $agentKey)) { New-Item -Path $agentKey -Force | Out-Null }
-    Set-ItemProperty -Path $agentKey -Name 'IsRegistered' -Value 0 -ErrorAction Stop
-    Set-ItemProperty -Path $agentKey -Name 'RegistrationToken' -Value $RegistrationToken -ErrorAction Stop
-} catch {
-    $result.failed += 'the registration token could not be written to the RDInfraAgent registry key'
-    $result.note = 'The agent was installed, but the registration token could not be written to its registry key, so the boot loader was not installed and the VM was not restarted. Run this script again, or rebuild the host.'
-    Out-Result 1
-}
-$code = Invoke-Msi ('/i "' + $bootLoaderMsi + '" /quiet /norestart')
-if ($msiDone -notcontains $code) {
-    $result.failed += ($bootLoaderName + ' (install exit code ' + $code + ')')
-    $result.note = 'The boot loader could not be installed, so the VM was not restarted. Rebuild the host, or check the Application event log for MsiInstaller events.'
-    Out-Result 1
-}
+    # 2. Stop the boot loader, which runs the agent, and uninstall every agent and boot loader version, one by one.
+    # Azure's VM Agent service, RdAgent, is not the AVD agent and is left running.
+    Stop-Service -Name 'RDAgentBootLoader' -Force -ErrorAction SilentlyContinue
+    foreach ($p in @(Get-AgentProduct)) {
+        $code = Invoke-Msi ('/x ' + $p.PSChildName + ' /quiet /norestart')
+        $entry = $p.DisplayName + ' ' + $p.DisplayVersion
+        if ($msiDone -contains $code) {
+            $result.removed += $entry
+        } else {
+            $result.failed += ($entry + ' (uninstall exit code ' + $code + ')')
+        }
+    }
+    $left = @(Get-AgentProduct)
+    if ($left.Count -gt 0) {
+        foreach ($p in $left) { $result.failed += ($p.DisplayName + ' ' + $p.DisplayVersion + ' is still installed') }
+        Start-Service -Name 'RDAgentBootLoader' -ErrorAction SilentlyContinue
+        $result.note = 'Not every agent or boot loader version could be uninstalled, so the agent was not reinstalled. Restart the VM and run this script again, or rebuild the host.'
+        Out-Result 1
+    }
+    Remove-Item -Path $agentKey -Recurse -Force -ErrorAction SilentlyContinue
+    Remove-Item -Path 'HKLM:\SOFTWARE\Microsoft\RDAgentBootLoader' -Recurse -Force -ErrorAction SilentlyContinue
 
-# 4. Microsoft's check: IsRegistered 1 and RegistrationToken blank, read for up to three minutes before the restart.
-$registered = $false
-for ($i = 0; $i -lt 18 -and -not $registered; $i++) {
-    Start-Sleep -Seconds 10
-    $reg = Get-ItemProperty -Path $agentKey -ErrorAction SilentlyContinue
-    $registered = $null -ne $reg -and $reg.IsRegistered -eq 1 -and [string]::IsNullOrEmpty($reg.RegistrationToken)
-}
-if ($null -ne $reg) {
-    $result.is_registered = $reg.IsRegistered
-    $result.token_blank = [string]::IsNullOrEmpty($reg.RegistrationToken)
-}
-$result.success = $registered
+    # 3. Install the agent, with no token on msiexec's command line, write the pool's token to the agent's registry key
+    # with IsRegistered 0, as FleetCTRL's Re-register does, and then install the boot loader, which starts the agent.
+    $code = Invoke-Msi ('/i "' + $agentMsi + '" /quiet /norestart')
+    if ($msiDone -notcontains $code) {
+        $result.failed += ($agentName + ' (install exit code ' + $code + ')')
+        $result.note = 'The agent could not be installed, so the VM was not restarted. Rebuild the host, or check the Application event log for MsiInstaller events.'
+        Out-Result 1
+    }
+    try {
+        if (-not (Test-Path -Path $agentKey)) { New-Item -Path $agentKey -Force | Out-Null }
+        Set-ItemProperty -Path $agentKey -Name 'IsRegistered' -Value 0 -ErrorAction Stop
+        Set-ItemProperty -Path $agentKey -Name 'RegistrationToken' -Value $RegistrationToken -ErrorAction Stop
+    } catch {
+        $result.failed += 'the registration token could not be written to the RDInfraAgent registry key'
+        $result.note = 'The agent was installed, but the registration token could not be written to its registry key, so the boot loader was not installed and the VM was not restarted. Run this script again, or rebuild the host.'
+        Out-Result 1
+    }
+    $code = Invoke-Msi ('/i "' + $bootLoaderMsi + '" /quiet /norestart')
+    if ($msiDone -notcontains $code) {
+        $result.failed += ($bootLoaderName + ' (install exit code ' + $code + ')')
+        $result.note = 'The boot loader could not be installed, so the VM was not restarted. Rebuild the host, or check the Application event log for MsiInstaller events.'
+        Out-Result 1
+    }
 
-# 5. Restart the VM, as Microsoft's steps end.
-& shutdown.exe /r /t 60 /d p:4:1 /c 'FleetCTRL is restarting this VM to finish the AVD agent reinstall.'
-$result.restart_scheduled = ($LASTEXITCODE -eq 0)
-if ($registered) {
-    $result.note = 'The agent and boot loader were reinstalled and the agent reads registered. The VM restarts in a minute; AVD reports the host Available after the restart.'
-    Out-Result 0
+    # 4. Microsoft's check: IsRegistered 1 and RegistrationToken blank, read for up to three minutes before the restart.
+    $registered = $false
+    for ($i = 0; $i -lt 18 -and -not $registered; $i++) {
+        Start-Sleep -Seconds 10
+        $reg = Get-ItemProperty -Path $agentKey -ErrorAction SilentlyContinue
+        $registered = $null -ne $reg -and $reg.IsRegistered -eq 1 -and [string]::IsNullOrEmpty($reg.RegistrationToken)
+    }
+    if ($null -ne $reg) {
+        $result.is_registered = $reg.IsRegistered
+        $result.token_blank = [string]::IsNullOrEmpty($reg.RegistrationToken)
+    }
+    $result.success = $registered
+
+    # 5. Restart the VM, as Microsoft's steps end.
+    & shutdown.exe /r /t 60 /d p:4:1 /c 'FleetCTRL is restarting this VM to finish the AVD agent reinstall.'
+    $result.restart_scheduled = ($LASTEXITCODE -eq 0)
+    if ($registered) {
+        $result.note = 'The agent and boot loader were reinstalled and the agent reads registered. The VM restarts in a minute; AVD reports the host Available after the restart.'
+        Out-Result 0
+    }
+    $result.note = 'The agent and boot loader were reinstalled, but the agent did not read registered (IsRegistered 1 with the token blank) within three minutes. The VM restarts in a minute; if AVD does not report the host Available after the restart, rebuild the host.'
+    Out-Result 1
+} finally {
+    if ($made) { Remove-Item -LiteralPath $dir -Recurse -Force -ErrorAction SilentlyContinue }
 }
-$result.note = 'The agent and boot loader were reinstalled, but the agent did not read registered (IsRegistered 1 with the token blank) within three minutes. The VM restarts in a minute; if AVD does not report the host Available after the restart, rebuild the host.'
-Out-Result 1
