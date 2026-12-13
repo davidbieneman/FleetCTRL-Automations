@@ -288,7 +288,7 @@
       "category": "Agent Repair",
       "run_on": "on_demand",
       "execution_mode": "serial",
-      "timeout_seconds": 300
+      "timeout_seconds": 600
     },
     {
       "name": "Collect AVD Diagnostic Logs",
@@ -324,7 +324,7 @@
       "category": "Patching",
       "run_on": "on_demand",
       "execution_mode": "serial",
-      "timeout_seconds": 600
+      "timeout_seconds": 1800
     },
     {
       "name": "Send-LogoffWarning",
