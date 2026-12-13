@@ -13,9 +13,12 @@ param([string]$RegistrationToken)
 # The VM must already be joined to Microsoft Entra ID or an Active Directory domain, and a Windows Server VM needs the
 # Remote Desktop Session Host role first. A VM with any agent or boot loader version installed is left as it is.
 # The installers come from Microsoft's links first and must be signed by Microsoft, so a failed download changes
-# nothing. The agent is installed with the token, then the boot loader, each checked by msiexec's exit code, and
-# success is Microsoft's check: IsRegistered 1 with RegistrationToken blank, read before the restart; AVD's status
-# confirms the host after it. The VM then restarts, as Microsoft's steps end. The token is never printed.
+# nothing. The agent is installed, checked by msiexec's exit code. The token never goes on msiexec's command line,
+# which Windows records where process creation auditing is on: it is written to the agent's RDInfraAgent registry key
+# with IsRegistered 0, as FleetCTRL's Re-register writes it, and then the boot loader is installed, checked by msiexec's
+# exit code, which starts the agent with it. Success is Microsoft's check: IsRegistered 1 with RegistrationToken
+# blank, read before the restart; AVD's status confirms the host after it. The VM then restarts, as Microsoft's steps
+# end. The token is never printed.
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 
@@ -95,14 +98,24 @@ foreach ($msi in @($agentMsi, $bootLoaderMsi)) {
     }
 }
 
-# 3. Install the agent with the pool's token, then the boot loader.
-$code = Invoke-Msi ('/i "' + $agentMsi + '" /quiet /norestart REGISTRATIONTOKEN=' + $RegistrationToken)
+# 3. Install the agent, with no token on msiexec's command line, write the pool's token to the agent's registry key
+# with IsRegistered 0, as FleetCTRL's Re-register does, and then install the boot loader, which starts the agent.
+$code = Invoke-Msi ('/i "' + $agentMsi + '" /quiet /norestart')
 if ($msiDone -notcontains $code) {
     $result.failed += ($agentName + ' (install exit code ' + $code + ')')
     $result.note = 'The agent could not be installed, so the VM was not restarted. Check the Application event log for MsiInstaller events.'
     Out-Result 1
 }
 $result.installed += $agentName
+try {
+    if (-not (Test-Path -Path $agentKey)) { New-Item -Path $agentKey -Force | Out-Null }
+    Set-ItemProperty -Path $agentKey -Name 'IsRegistered' -Value 0 -ErrorAction Stop
+    Set-ItemProperty -Path $agentKey -Name 'RegistrationToken' -Value $RegistrationToken -ErrorAction Stop
+} catch {
+    $result.failed += 'the registration token could not be written to the RDInfraAgent registry key'
+    $result.note = 'The agent was installed, but the registration token could not be written to its registry key, so the boot loader was not installed and the VM was not restarted. Run Reinstall AVD Agent (Full), or rebuild the host.'
+    Out-Result 1
+}
 $code = Invoke-Msi ('/i "' + $bootLoaderMsi + '" /quiet /norestart')
 if ($msiDone -notcontains $code) {
     $result.failed += ($bootLoaderName + ' (install exit code ' + $code + ')')
