@@ -125,7 +125,8 @@ try {
         }
         $signature = Get-AuthenticodeSignature -FilePath $installerPath
         if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
-            Add-Step 'Extract' 'Fail' 'FSLogixAppsSetup.exe is not signed by Microsoft, so it was not run'
+            if ($signature.Status -ne 'Valid') { $why = "its signature reads $($signature.Status)" } else { $why = "it is signed by $($signature.SignerCertificate.Subject)" }
+            Add-Step 'Extract' 'Fail' "FSLogixAppsSetup.exe was not run: $why, and only a valid Microsoft signature is accepted"
             $result | ConvertTo-Json -Depth 3
             exit 1
         }
