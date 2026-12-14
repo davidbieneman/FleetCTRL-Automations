@@ -39,6 +39,7 @@ $result = [ordered]@{
     found             = @()
     failed            = @()
     restart_scheduled = $false
+    remove_avd_entry  = $false
     note              = ''
 }
 
@@ -79,8 +80,8 @@ if ($present.Count -gt 0) {
 
 # 2. Download and check the installers before anything is installed. They go into a new folder with a random name,
 # which no user signed in to this computer can make first; a folder already there stops the run with nothing changed.
-# Only SYSTEM and Administrators get rights to it, set as soon as it is made, so no user can add a file or folder to
-# it once Windows Installer writes its name to the Application log. The folder this run made is removed when the
+# It is made with rights for SYSTEM and Administrators alone, in one step, so no user can add a file or folder to it,
+# even one who learns its name from its short name or from a log. The folder this run made is removed when the
 # script ends.
 $dir = Join-Path $env:TEMP ('FleetCTRL-AVDAgent-' + [guid]::NewGuid().ToString('N'))
 $agentMsi = Join-Path $dir 'Microsoft.RDInfra.RDAgent.Installer.msi'
@@ -88,10 +89,15 @@ $bootLoaderMsi = Join-Path $dir 'Microsoft.RDInfra.RDAgentBootLoader.Installer.m
 $made = $false
 try {
     try {
-        New-Item -ItemType Directory -Path $dir | Out-Null
+        if (Test-Path -LiteralPath $dir) { throw "$dir already exists" }
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+            $who = New-Object System.Security.Principal.SecurityIdentifier $sid
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($who, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+        }
+        [IO.Directory]::CreateDirectory($dir, $acl) | Out-Null
         $made = $true
-        & icacls.exe "$dir" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "the rights of $dir could not be set (icacls exit code $LASTEXITCODE)" }
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $agentUrl -OutFile $agentMsi -UseBasicParsing
         Invoke-WebRequest -Uri $bootLoaderUrl -OutFile $bootLoaderMsi -UseBasicParsing
@@ -153,6 +159,14 @@ try {
     if ($registered) {
         $result.note = 'The agent and boot loader were installed and the agent reads registered. The VM restarts in a minute; AVD reports the host Available after the restart.'
         Out-Result 0
+    }
+    # IsRegistered 0 after the reinstall: AVD refuses a new agent under a name its host pool still holds, and the
+    # agent's identity on this VM is gone, so FleetCTRL removes the host's old entry from the host pool when this answer
+    # asks for it. An agent that reads IsRegistered 1 may have registered, so its entry is not touched.
+    if ($null -eq $reg -or $reg.IsRegistered -ne 1) {
+        $result.remove_avd_entry = $true
+        $result.note = 'The agent and boot loader were installed, but the agent did not register within three minutes, which AVD does while its host pool holds the old entry of this host. FleetCTRL removes that entry, and the agent registers when the VM restarts in a minute; the line after this answer says what FleetCTRL did.'
+        Out-Result 1
     }
     $result.note = 'The agent and boot loader were installed, but the agent did not read registered (IsRegistered 1 with the token blank) within three minutes. The VM restarts in a minute; if AVD does not report the host Available after the restart, rebuild the host.'
     Out-Result 1
