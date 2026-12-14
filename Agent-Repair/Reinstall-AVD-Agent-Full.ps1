@@ -1,5 +1,5 @@
 # Reinstall AVD Agent (Full)
-# Microsoft's reinstall of the agent and boot loader: downloads the installers from Microsoft's links and checks they are signed by Microsoft before changing anything, uninstalls every installed agent and boot loader version, installs the latest with the pool's registration token, which FleetCTRL supplies, and restarts the VM. Success is IsRegistered 1 with the token blank, read before the restart; AVD's status confirms the host after it. The SxS network stack and the Geneva agent are left for the agent to update. Use when the agent is damaged or several versions are installed; run it on a host pool, not on a Cloud PC or a Working Copy.
+# Microsoft's reinstall of the agent and boot loader: downloads the installers from Microsoft's links and checks they are signed by Microsoft before changing anything, uninstalls every installed agent and boot loader version, installs the latest with the pool's registration token, which FleetCTRL supplies, and restarts the VM. Success is IsRegistered 1 with the token blank, read before the restart; AVD's status confirms the host after it. The SxS network stack and the Geneva agent are left for the agent to update. Use when Diagnose says the agent is damaged; run it on a host pool, not on a Cloud PC or a Working Copy.
 #Category: Agent Repair
 #Run On: on_demand
 #Timeout: 900
@@ -88,6 +88,11 @@ try {
         }
         [IO.Directory]::CreateDirectory($dir, $acl) | Out-Null
         $made = $true
+    } catch {
+        $result.note = 'The download folder could not be made, so nothing was changed. ' + $_.Exception.Message
+        Out-Result 1
+    }
+    try {
         [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
         Invoke-WebRequest -Uri $agentUrl -OutFile $agentMsi -UseBasicParsing
         Invoke-WebRequest -Uri $bootLoaderUrl -OutFile $bootLoaderMsi -UseBasicParsing
@@ -170,11 +175,12 @@ try {
         Out-Result 0
     }
     # IsRegistered 0 after the reinstall: AVD refuses a new agent under a name its host pool still holds, and the
-    # agent's identity on this VM is gone, so FleetCTRL removes the host's old entry from the host pool when this answer
-    # asks for it. An agent that reads IsRegistered 1 may have registered, so its entry is not touched.
+    # agent's identity on this VM is gone, so Run Automation removes the host's old entry from the host pool when this
+    # answer asks for it; an Auto-Heal step leaves the entry to the ladder's Full Re-register. An agent that reads
+    # IsRegistered 1 may have registered, so its entry is not touched.
     if ($null -eq $reg -or $reg.IsRegistered -ne 1) {
         $result.remove_avd_entry = $true
-        $result.note = 'The agent and boot loader were reinstalled, but the agent did not register within three minutes, which AVD does while its host pool holds the old entry of this host. FleetCTRL removes that entry, and the agent registers when the VM restarts in a minute; the line after this answer says what FleetCTRL did.'
+        $result.note = 'The agent and boot loader were reinstalled, but the agent did not register within three minutes, which AVD does while its host pool holds the old entry of this host. Through Run Automation, FleetCTRL removes that entry, so the agent registers when the VM restarts in a minute, and the line after this answer says what FleetCTRL did; as an Auto-Heal step, the entry stays until the ladder''s Full Re-register removes it.'
         Out-Result 1
     }
     $result.note = 'The agent and boot loader were reinstalled, but the agent did not read registered (IsRegistered 1 with the token blank) within three minutes. The VM restarts in a minute; if AVD does not report the host Available after the restart, rebuild the host.'
