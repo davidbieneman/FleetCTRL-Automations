@@ -81,18 +81,25 @@ if ($pendingReboot) {
 # ===== DOWNLOAD =====
 $downloadUrl = 'https://aka.ms/fslogix_download'
 # Downloaded and extracted into a new folder with a random name, which no user signed in to this computer can
-# create first, and removed when the install is done. Only SYSTEM and Administrators get rights to it, set as soon
-# as it is made, so no user can add a file or folder to it while the installer runs from it.
+# create first, and removed when the install is done. It is made with rights for SYSTEM and Administrators alone, in
+# one step, so no user can add a file or folder to it while the installer runs from it, even one who learns its name.
 $workPath = Join-Path $env:TEMP ('FleetCTRL-FSLogix-' + [guid]::NewGuid().ToString('N'))
 $zipPath = Join-Path $workPath 'FSLogix.zip'
 $extractPath = Join-Path $workPath 'FSLogix'
+$made = $false
 
 try {
     try {
         Add-Step 'Download' 'Running' "Downloading from $downloadUrl"
-        New-Item -ItemType Directory -Path $workPath | Out-Null
-        & icacls.exe "$workPath" /inheritance:r /grant:r "*S-1-5-18:(OI)(CI)F" "*S-1-5-32-544:(OI)(CI)F" | Out-Null
-        if ($LASTEXITCODE -ne 0) { throw "the rights of $workPath could not be set (icacls exit code $LASTEXITCODE)" }
+        if (Test-Path -LiteralPath $workPath) { throw "$workPath already exists" }
+        $acl = New-Object System.Security.AccessControl.DirectorySecurity
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($sid in 'S-1-5-18', 'S-1-5-32-544') {
+            $who = New-Object System.Security.Principal.SecurityIdentifier $sid
+            $acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($who, 'FullControl', 'ContainerInherit, ObjectInherit', 'None', 'Allow')))
+        }
+        [IO.Directory]::CreateDirectory($workPath, $acl) | Out-Null
+        $made = $true
 
         [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
         $ProgressPreference = 'SilentlyContinue'
@@ -108,17 +115,21 @@ try {
     try {
         Add-Step 'Extract' 'Running' 'Extracting ZIP archive'
         Expand-Archive -Path $zipPath -DestinationPath $extractPath -Force
-        $installer = Get-ChildItem -Path $extractPath -Filter 'FSLogixAppsSetup.exe' -Recurse |
-            Where-Object { $_.DirectoryName -match 'x64' } | Select-Object -First 1
-        if (-not $installer) {
-            # Fallback: any FSLogixAppsSetup.exe
-            $installer = Get-ChildItem -Path $extractPath -Filter 'FSLogixAppsSetup.exe' -Recurse | Select-Object -First 1
-        }
-        if (-not $installer) {
-            Add-Step 'Extract' 'Fail' 'FSLogixAppsSetup.exe not found in archive'
+        # The installer is run from where Microsoft's install steps put it, x64\Release, never from a search, and only
+        # when Microsoft signed it.
+        $installerPath = Join-Path $extractPath 'x64\Release\FSLogixAppsSetup.exe'
+        if (-not (Test-Path -LiteralPath $installerPath -PathType Leaf)) {
+            Add-Step 'Extract' 'Fail' 'The archive has no x64\Release\FSLogixAppsSetup.exe, where Microsoft puts the installer'
             $result | ConvertTo-Json -Depth 3
             exit 1
         }
+        $signature = Get-AuthenticodeSignature -FilePath $installerPath
+        if ($signature.Status -ne 'Valid' -or $signature.SignerCertificate.Subject -notmatch 'O=Microsoft Corporation') {
+            Add-Step 'Extract' 'Fail' 'FSLogixAppsSetup.exe is not signed by Microsoft, so it was not run'
+            $result | ConvertTo-Json -Depth 3
+            exit 1
+        }
+        $installer = Get-Item -LiteralPath $installerPath
         Add-Step 'Extract' 'Pass' "Found $($installer.FullName)"
     } catch {
         Add-Step 'Extract' 'Fail' $_.Exception.Message
@@ -191,7 +202,7 @@ try {
         }
     }
 } finally {
-    Remove-Item -LiteralPath $workPath -Recurse -Force -ErrorAction SilentlyContinue
+    if ($made) { Remove-Item -LiteralPath $workPath -Recurse -Force -ErrorAction SilentlyContinue }
 }
 
 # ===== CONFIGURE REGISTRY =====
